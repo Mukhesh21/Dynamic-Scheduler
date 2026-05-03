@@ -1,0 +1,1712 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>OS Kernel Simulator v2 — MLFQ + Buddy + Priority Inversion</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;600;700;900&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet"/>
+<style>
+:root {
+  --bg:       #f5f7fa;--surface:#ffffff;--panel:#f0f4f8;--border:#d1dce6;
+  --accent:#0066cc;--accent-d:#004499;--purple:#7c3aed;--orange:#f97316;
+  --green:#059669;--yellow:#d97706;--red:#dc2626;--pink:#ec4899;
+  --text:#1f2937;--muted:#6b7280;
+  --mono:'Share Tech Mono',monospace;--head:'Orbitron',sans-serif;--body:'Inter',sans-serif;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+html,body{height:100%;overflow:hidden;}
+body{background:var(--bg);color:var(--text);font-family:var(--body);font-size:13px;}
+body::before{content:'';position:fixed;inset:0;z-index:1000;pointer-events:none;
+  background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,102,204,.008) 2px,rgba(0,102,204,.008) 4px);}
+body::after{content:'';position:fixed;inset:0;z-index:0;pointer-events:none;
+  background-image:linear-gradient(rgba(0,102,204,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(0,102,204,.04) 1px,transparent 1px);
+  background-size:40px 40px;}
+
+/* HEADER */
+header{position:relative;z-index:100;height:56px;display:flex;align-items:center;
+  justify-content:space-between;padding:0 24px;background:rgba(255,255,255,.95);
+  border-bottom:1px solid var(--border);box-shadow:0 0 30px rgba(0,102,204,.05);}
+.logo{display:flex;align-items:center;gap:14px;}
+.logo-hex{width:34px;height:34px;background:conic-gradient(from 0deg,var(--accent),var(--purple),var(--accent));
+  clip-path:polygon(50% 0%,93% 25%,93% 75%,50% 100%,7% 75%,7% 25%);
+  display:flex;align-items:center;justify-content:center;font-size:14px;
+  animation:hexspin 8s linear infinite;}
+@keyframes hexspin{to{filter:hue-rotate(360deg);}}
+.logo-title{font-family:var(--head);font-size:15px;font-weight:700;letter-spacing:2px;
+  color:var(--accent);text-shadow:0 0 20px rgba(0,102,204,.25);}
+.logo-sub{font-family:var(--mono);font-size:9px;color:var(--muted);letter-spacing:1px;margin-top:2px;}
+.header-right{display:flex;align-items:center;gap:16px;}
+.backend-badge{font-family:var(--mono);font-size:10px;padding:4px 12px;border-radius:20px;letter-spacing:1px;border:1px solid;}
+.backend-badge.c{color:var(--green);border-color:rgba(16,212,125,.3);background:rgba(16,212,125,.08);}
+.backend-badge.py{color:var(--yellow);border-color:rgba(252,211,77,.3);background:rgba(252,211,77,.08);}
+.status-pill{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:10px;color:var(--muted);letter-spacing:1px;}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);transition:background .3s,box-shadow .3s;}
+.dot.running{background:var(--green);box-shadow:0 0 10px var(--green);animation:blink 1s infinite;}
+.dot.done{background:var(--accent);box-shadow:0 0 10px var(--accent);}
+.dot.paused{background:var(--yellow);box-shadow:0 0 10px var(--yellow);}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.3}}
+
+/* LAYOUT */
+main{position:relative;z-index:1;display:grid;grid-template-columns:300px 1fr;height:calc(100vh - 56px);}
+aside{background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden;}
+.sec-header{padding:12px 16px 10px;border-bottom:1px solid var(--border);font-family:var(--head);
+  font-size:8px;font-weight:600;letter-spacing:3px;color:var(--muted);text-transform:uppercase;
+  display:flex;align-items:center;justify-content:space-between;}
+.sec-header .tag{font-family:var(--mono);font-size:9px;color:var(--accent);background:rgba(0,212,255,.1);padding:2px 8px;border-radius:3px;}
+
+/* CONTROLS */
+.controls{padding:14px 16px;border-bottom:1px solid var(--border);}
+.btn-row{display:flex;gap:8px;margin-bottom:8px;}
+button{font-family:var(--head);font-size:10px;font-weight:600;letter-spacing:1px;border:none;cursor:pointer;
+  border-radius:4px;padding:8px 14px;transition:all .15s;white-space:nowrap;}
+button:disabled{opacity:.35;cursor:not-allowed;}
+.btn-run{flex:1;background:linear-gradient(135deg,var(--accent),var(--accent-d));color:#ffffff;}
+.btn-run:hover:not(:disabled){filter:brightness(0.9);box-shadow:0 0 20px rgba(0,102,204,.3);}
+.btn-step{background:rgba(0,212,255,.1);border:1px solid rgba(0,212,255,.3);color:var(--accent);flex:1;}
+.btn-step:hover:not(:disabled){background:rgba(0,212,255,.2);}
+.btn-pause{background:rgba(252,211,77,.1);border:1px solid rgba(252,211,77,.3);color:var(--yellow);flex:1;}
+.btn-pause:hover:not(:disabled){background:rgba(252,211,77,.2);}
+.btn-reset{background:rgba(244,63,94,.1);border:1px solid rgba(244,63,94,.3);color:var(--red);flex:1;}
+.btn-reset:hover{background:rgba(244,63,94,.2);}
+
+/* ALGO SELECTOR */
+.algo-sel{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:10px;}
+.algo-btn{font-family:var(--head);font-size:8px;letter-spacing:1px;padding:5px 10px;border-radius:3px;cursor:pointer;
+  border:1px solid var(--border);background:transparent;color:var(--muted);transition:all .15s;}
+.algo-btn.active{border-color:var(--purple);color:var(--purple);background:rgba(139,92,246,.1);}
+
+.param{margin-top:8px;}
+.param-label{display:flex;justify-content:space-between;align-items:center;font-family:var(--mono);font-size:9px;color:var(--muted);margin-bottom:4px;letter-spacing:1px;}
+.param-val{color:var(--accent);font-size:10px;}
+input[type=range]{width:100%;accent-color:var(--accent);cursor:pointer;height:3px;}
+
+/* ADD PROCESS */
+.add-proc{padding:10px 16px;border-bottom:1px solid var(--border);}
+.inp-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;}
+.inp-wrap .lbl{font-family:var(--mono);font-size:8px;color:var(--muted);letter-spacing:1px;margin-bottom:3px;text-transform:uppercase;}
+input[type=number]{width:100%;background:var(--panel);border:1px solid var(--border);color:var(--text);
+  border-radius:3px;padding:5px 8px;font-family:var(--mono);font-size:11px;transition:border-color .15s;}
+input[type=number]:focus{outline:none;border-color:var(--accent);}
+.btn-add{width:100%;background:rgba(139,92,246,.1);border:1px solid rgba(139,92,246,.3);color:var(--purple);}
+.btn-add:hover{background:rgba(139,92,246,.2);}
+
+/* PROCESS LIST */
+.proc-list{flex:1;overflow-y:auto;padding:8px 12px;}
+.proc-list::-webkit-scrollbar{width:3px;}
+.proc-list::-webkit-scrollbar-thumb{background:var(--border);}
+.proc-card{background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:10px 12px;
+  margin-bottom:6px;position:relative;overflow:hidden;animation:slideIn .2s ease;}
+@keyframes slideIn{from{opacity:0;transform:translateX(-8px)}}
+.proc-card::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--muted);transition:background .2s,box-shadow .2s;}
+.proc-card.RUNNING::before{background:var(--accent);box-shadow:0 0 12px var(--accent);}
+.proc-card.WAITING::before{background:var(--yellow);}
+.proc-card.COMPLETED::before{background:var(--green);}
+.proc-card.IO_WAIT::before{background:var(--purple);}
+.proc-card.BLOCKED::before{background:var(--red);}
+.proc-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;}
+.proc-pid{font-family:var(--mono);font-size:13px;font-weight:700;}
+.proc-badge{font-family:var(--head);font-size:7px;letter-spacing:1px;padding:2px 7px;border-radius:20px;border:1px solid;}
+.badge-RUNNING{color:var(--accent);border-color:rgba(0,212,255,.4);background:rgba(0,212,255,.1);}
+.badge-WAITING{color:var(--yellow);border-color:rgba(252,211,77,.4);background:rgba(252,211,77,.1);}
+.badge-COMPLETED{color:var(--green);border-color:rgba(16,212,125,.4);background:rgba(16,212,125,.1);}
+.badge-IO_WAIT{color:var(--purple);border-color:rgba(139,92,246,.4);background:rgba(139,92,246,.1);}
+.badge-BLOCKED{color:var(--red);border-color:rgba(244,63,94,.4);background:rgba(244,63,94,.1);}
+.badge-NEW{color:var(--muted);border-color:rgba(74,96,128,.4);background:rgba(74,96,128,.1);}
+.proc-stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;}
+.ps{font-family:var(--mono);font-size:9px;color:var(--muted);}
+.ps span{color:var(--text);font-size:10px;}
+.proc-prog{margin-top:6px;background:var(--border);border-radius:2px;height:2px;}
+.proc-prog-fill{height:100%;border-radius:2px;transition:width .5s;}
+/* MLFQ level indicator */
+.mlfq-bar{display:flex;gap:2px;margin-top:4px;}
+.mlfq-dot{width:6px;height:6px;border-radius:1px;background:var(--border);}
+.mlfq-dot.active{background:var(--accent);}
+
+/* RIGHT */
+.right{display:flex;flex-direction:column;overflow:hidden;}
+.metrics{display:flex;border-bottom:1px solid var(--border);background:var(--surface);flex-shrink:0;}
+.metric{flex:1;padding:10px 14px;border-right:1px solid var(--border);display:flex;flex-direction:column;gap:2px;}
+.metric:last-child{border-right:none;}
+.m-label{font-family:var(--head);font-size:7px;letter-spacing:2px;color:var(--muted);text-transform:uppercase;}
+.m-value{font-family:var(--mono);font-size:20px;font-weight:700;line-height:1;}
+.m-sub{font-family:var(--mono);font-size:9px;color:var(--muted);}
+
+.tabs{display:flex;padding:0 20px;border-bottom:1px solid var(--border);background:var(--surface);flex-shrink:0;}
+.tab{font-family:var(--head);font-size:9px;font-weight:600;letter-spacing:1.5px;text-transform:uppercase;
+  color:var(--muted);padding:12px 14px;cursor:pointer;border-bottom:2px solid transparent;transition:all .15s;}
+.tab:hover{color:var(--text);}
+.tab.active{color:var(--accent);border-bottom-color:var(--accent);}
+.tab-body{flex:1;overflow:hidden;display:flex;flex-direction:column;}
+.tab-pane{flex:1;overflow:auto;display:none;}
+.tab-pane.active{display:flex;flex-direction:column;}
+
+/* GANTT */
+#pane-gantt{padding:16px 20px;}
+.gantt-wrap{overflow-x:auto;}
+.gantt-canvas-wrap{min-width:600px;}
+#gantt-canvas{display:block;width:100%;}
+.gantt-legend{display:flex;gap:16px;margin-top:10px;flex-wrap:wrap;}
+.gantt-leg{display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:10px;color:var(--muted);}
+.gantt-leg-box{width:12px;height:12px;border-radius:2px;}
+
+/* MLFQ QUEUES */
+#pane-mlfq{padding:16px 20px;}
+.mlfq-section{margin-bottom:20px;}
+.mlfq-title{font-family:var(--head);font-size:10px;letter-spacing:2px;color:var(--muted);margin-bottom:8px;}
+.mlfq-queue-row{display:flex;gap:6px;flex-wrap:wrap;min-height:40px;padding:6px;
+  background:var(--panel);border:1px solid var(--border);border-radius:4px;}
+.mlfq-proc-chip{padding:4px 10px;border-radius:3px;font-family:var(--mono);font-size:11px;font-weight:700;}
+
+/* PRIORITY INVERSION */
+#pane-inversion{padding:16px 20px;}
+.inv-card{background:rgba(244,63,94,.05);border:1px solid rgba(244,63,94,.2);border-radius:6px;padding:14px;margin-bottom:12px;}
+.inv-title{font-family:var(--head);font-size:10px;letter-spacing:1px;color:var(--red);margin-bottom:8px;}
+.inv-detail{font-family:var(--mono);font-size:11px;color:var(--text);line-height:1.8;}
+.inv-empty{text-align:center;padding:40px;color:var(--muted);font-family:var(--mono);font-size:12px;}
+
+/* MEMORY MAP */
+#pane-memory{padding:16px 20px;}
+.mem-bar-wrap{position:relative;height:60px;background:var(--panel);border-radius:6px;border:1px solid var(--border);overflow:hidden;margin-bottom:12px;}
+.mem-bar-seg{position:absolute;top:0;bottom:0;display:flex;align-items:center;justify-content:center;
+  font-family:var(--mono);font-size:9px;font-weight:700;transition:all .4s;border-right:1px solid var(--bg);}
+.mem-blocks{display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:6px;margin-bottom:12px;}
+.mem-block{background:var(--panel);border:1px solid var(--border);border-radius:4px;padding:6px 8px;font-family:var(--mono);font-size:9px;transition:all .3s;}
+.mem-block .mb-pid{font-size:11px;font-weight:700;margin-bottom:2px;}
+.mem-block .mb-info{color:var(--muted);}
+.frag-metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;}
+.frag-card{background:var(--panel);border:1px solid var(--border);border-radius:4px;padding:10px;text-align:center;}
+.frag-val{font-family:var(--mono);font-size:18px;font-weight:700;}
+.frag-lbl{font-family:var(--head);font-size:7px;letter-spacing:1px;color:var(--muted);margin-top:2px;}
+.mem-freelist{font-family:var(--mono);font-size:10px;color:var(--muted);padding:8px 12px;
+  background:var(--panel);border-radius:4px;border:1px solid var(--border);}
+
+/* CPU CHART */
+#pane-cpu{padding:16px 20px;flex-direction:column;gap:12px;}
+canvas{border-radius:6px;border:1px solid var(--border);}
+
+/* STATS */
+#pane-stats{padding:16px 20px;}
+.stats-tbl{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:11px;}
+.stats-tbl th{text-align:left;padding:8px 8px;font-family:var(--head);font-size:7px;letter-spacing:1.5px;
+  text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--border);}
+.stats-tbl td{padding:6px 8px;border-bottom:1px solid rgba(22,32,64,.5);}
+.stats-tbl tr:hover td{background:rgba(0,212,255,.03);}
+
+/* LOG */
+#pane-log{padding:0;}
+.log-scroll{flex:1;overflow-y:auto;padding:12px 16px;background:var(--bg);font-family:var(--mono);font-size:11px;}
+.log-scroll::-webkit-scrollbar{width:3px;}
+.log-scroll::-webkit-scrollbar-thumb{background:var(--border);}
+.log-line{padding:2px 0;line-height:1.7;}
+.log-line.ARRIVE{color:var(--orange);}
+.log-line.SCHEDULE{color:var(--accent);}
+.log-line.RUN{color:rgba(0,212,255,.7);}
+.log-line.COMPLETE{color:var(--green);}
+.log-line.PREEMPT{color:var(--red);}
+.log-line.MLFQ_DEMOTE{color:var(--purple);}
+.log-line.AGING{color:var(--yellow);}
+.log-line.MEM{color:var(--purple);}
+.log-line.IO_START,.log-line.IO_DONE{color:var(--pink);}
+.log-line.IDLE{color:var(--muted);}
+.log-line.PRIORITY_INVERSION{color:var(--red);font-weight:700;}
+.log-line.MUTEX{color:rgba(139,92,246,.8);}
+
+.empty-msg{text-align:center;padding:60px 20px;color:var(--muted);font-family:var(--mono);font-size:12px;}
+.empty-msg span{display:block;font-size:28px;margin-bottom:10px;opacity:.3;}
+@keyframes cardGlow{0%,100%{box-shadow:0 0 0 rgba(0,212,255,0);}50%{box-shadow:0 0 20px rgba(0,212,255,.15);}}
+.proc-card.RUNNING{animation:slideIn .2s ease,cardGlow 2s ease infinite;}
+.speed-row{display:flex;align-items:center;gap:6px;margin-top:4px;}
+.sdot{width:6px;height:6px;border-radius:50%;background:var(--border);transition:all .2s;}
+.sdot.on{background:var(--accent);box-shadow:0 0 6px var(--accent);}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-hex">⚙</div>
+    <div>
+      <div class="logo-title">OS KERNEL SIM v2</div>
+      <div class="logo-sub">MLFQ · I/O Bursts · Priority Inversion · Buddy System</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <div class="backend-badge" id="backend-badge">JS SIM</div>
+    <div class="status-pill">
+      <div class="dot" id="status-dot"></div>
+      <span id="status-text">IDLE</span>
+    </div>
+  </div>
+</header>
+
+<main>
+  <aside>
+    <div class="sec-header">Process Control <span class="tag" id="proc-count">0 procs</span></div>
+
+    <div class="controls">
+      <div class="btn-row">
+        <button class="btn-run"  id="btn-run">▶ RUN</button>
+        <button class="btn-step" id="btn-step">STEP</button>
+      </div>
+      <div class="btn-row">
+        <button id="btn-compare-all" style="flex:1;font-family:var(--head);font-size:10px;font-weight:600;letter-spacing:1px;padding:8px;border-radius:4px;background:linear-gradient(135deg,#8b5cf6,#f97316);color:#fff;border:none;cursor:pointer;transition:all .15s" title="Run all 5 algorithms simultaneously and compare">⚡ COMPARE ALL ALGOS</button>
+      </div>
+      <div class="btn-row">
+        <button class="btn-pause" id="btn-pause" disabled>⏸ PAUSE</button>
+        <button class="btn-reset" id="btn-reset">↺ RESET</button>
+      </div>
+      <div class="speed-row">
+        <span style="font-family:var(--mono);font-size:9px;color:var(--muted)">SPEED</span>
+        <div class="sdot" id="sd1"></div><div class="sdot" id="sd2"></div>
+        <div class="sdot" id="sd3"></div><div class="sdot" id="sd4"></div>
+        <div class="sdot" id="sd5"></div>
+      </div>
+
+      <!-- Algorithm Selector -->
+      <div style="margin-top:10px;">
+        <div class="param-label">ALGORITHM</div>
+        <div class="algo-sel">
+          <button class="algo-btn" data-algo="0">FCFS</button>
+          <button class="algo-btn" data-algo="1">SJF</button>
+          <button class="algo-btn" data-algo="2">PRIO</button>
+          <button class="algo-btn" data-algo="3">RR</button>
+          <button class="algo-btn active" data-algo="4">MLFQ</button>
+        </div>
+      </div>
+
+      <div class="param">
+        <div class="param-label">TIME QUANTUM <span class="param-val" id="lbl-q">3</span> ticks</div>
+        <input type="range" id="sl-q" min="1" max="10" value="3"/>
+      </div>
+      <div class="param">
+        <div class="param-label">AGING INTERVAL <span class="param-val" id="lbl-a">5</span> ticks</div>
+        <input type="range" id="sl-a" min="2" max="20" value="5"/>
+      </div>
+      <div class="param">
+        <div class="param-label">SIM SPEED <span class="param-val" id="lbl-s">5</span>×</div>
+        <input type="range" id="sl-s" min="1" max="10" value="5"/>
+      </div>
+    </div>
+
+    <div class="add-proc">
+      <div class="sec-header" style="padding:0 0 8px;border:none">Add Process</div>
+      <div class="inp-grid">
+        <div class="inp-wrap"><div class="lbl">Burst</div><input type="number" id="i-burst" value="6" min="1" max="30"/></div>
+        <div class="inp-wrap"><div class="lbl">Memory</div><input type="number" id="i-mem" value="128" min="32" max="512"/></div>
+        <div class="inp-wrap"><div class="lbl">Priority</div><input type="number" id="i-prio" value="5" min="1" max="10"/></div>
+        <div class="inp-wrap"><div class="lbl">Arrival</div><input type="number" id="i-arr" value="0" min="0"/></div>
+        <div class="inp-wrap"><div class="lbl">I/O Burst</div><input type="number" id="i-io" value="0" min="0" max="20"/></div>
+      </div>
+      <button class="btn-add" id="btn-add">+ Add Process</button>
+      <button class="btn-add" id="btn-real" style="margin-top:6px;background:rgba(16,212,125,.1);border-color:rgba(16,212,125,.3);color:#10d47d;">&#x1F4BB; Import from My Computer</button>
+    </div>
+
+    <div class="proc-list" id="proc-list"></div>
+  </aside>
+
+  <div class="right">
+    <!-- Metrics -->
+    <div class="metrics">
+      <div class="metric">
+        <div class="m-label">Clock</div>
+        <div class="m-value" id="m-clk" style="color:var(--accent)">0</div>
+        <div class="m-sub">ticks</div>
+      </div>
+      <div class="metric">
+        <div class="m-label">CPU Util</div>
+        <div class="m-value" id="m-util">0%</div>
+        <div class="m-sub">rolling avg</div>
+      </div>
+      <div class="metric">
+        <div class="m-label">Free Mem</div>
+        <div class="m-value" id="m-mem" style="color:var(--purple)">1024</div>
+        <div class="m-sub">units</div>
+      </div>
+      <div class="metric">
+        <div class="m-label">Running</div>
+        <div class="m-value" id="m-running" style="color:var(--green)">—</div>
+        <div class="m-sub">current process</div>
+      </div>
+      <div class="metric">
+        <div class="m-label">Done</div>
+        <div class="m-value" id="m-done" style="color:var(--green)">0</div>
+        <div class="m-sub">completed</div>
+      </div>
+      <div class="metric">
+        <div class="m-label">Inversions</div>
+        <div class="m-value" id="m-inv" style="color:var(--red)">0</div>
+        <div class="m-sub">priority inv.</div>
+      </div>
+      <div class="metric" id="real-cpu-metric" style="display:none">
+        <div class="m-label">Real CPU</div>
+        <div class="m-value" id="m-real-cpu" style="color:var(--green)">—</div>
+        <div class="m-sub">your computer</div>
+      </div>
+    </div>
+
+    <!-- Tabs -->
+    <div class="tabs">
+      <div class="tab active" data-tab="gantt">Gantt Chart</div>
+      <div class="tab" data-tab="mlfq">MLFQ Queues</div>
+      <div class="tab" data-tab="inversion">Priority Inv.</div>
+      <div class="tab" data-tab="memory">Memory</div>
+      <div class="tab" data-tab="cpu">CPU Graph</div>
+      <div class="tab" data-tab="stats">Statistics</div>
+      <div class="tab" data-tab="log">Event Log</div>
+      <div class="tab" data-tab="compare" id="tab-compare" style="color:var(--orange)">⚡ Compare All</div>
+      <div class="tab" data-tab="realpc" id="tab-realpc" style="color:var(--green)">&#x1F4BB; My Computer</div>
+    </div>
+
+    <div class="tab-body">
+
+      <!-- GANTT CHART -->
+      <div class="tab-pane active" id="pane-gantt">
+        <div class="gantt-wrap">
+          <div class="gantt-canvas-wrap">
+            <canvas id="gantt-canvas" height="300"></canvas>
+          </div>
+        </div>
+        <div class="gantt-legend" id="gantt-legend"></div>
+      </div>
+
+      <!-- MLFQ QUEUES -->
+      <div class="tab-pane" id="pane-mlfq">
+        <div class="mlfq-section">
+          <div class="mlfq-title">QUEUE 0 — Highest Priority (quantum=2) — I/O-bound processes</div>
+          <div class="mlfq-queue-row" id="mlfq-q0"><span style="color:var(--muted);font-family:var(--mono);font-size:10px">empty</span></div>
+        </div>
+        <div class="mlfq-section">
+          <div class="mlfq-title">QUEUE 1 — Mid Priority (quantum=4)</div>
+          <div class="mlfq-queue-row" id="mlfq-q1"><span style="color:var(--muted);font-family:var(--mono);font-size:10px">empty</span></div>
+        </div>
+        <div class="mlfq-section">
+          <div class="mlfq-title">QUEUE 2 — Lowest Priority (quantum=8) — CPU-bound processes</div>
+          <div class="mlfq-queue-row" id="mlfq-q2"><span style="color:var(--muted);font-family:var(--mono);font-size:10px">empty</span></div>
+        </div>
+        <div style="padding:12px;background:rgba(139,92,246,.05);border:1px solid rgba(139,92,246,.2);border-radius:6px;font-family:var(--mono);font-size:11px;color:var(--text);line-height:1.7;">
+          <strong style="color:var(--purple)">MLFQ Rules:</strong><br>
+          1. Processes start at Queue 0 (highest priority).<br>
+          2. If a process uses its full quantum → demoted to lower queue (CPU-bound).<br>
+          3. If a process does I/O before quantum expires → stays/returns to Queue 0 (I/O-bound).<br>
+          4. Aging: waiting processes get priority boosted every N ticks.
+        </div>
+      </div>
+
+      <!-- PRIORITY INVERSION -->
+      <div class="tab-pane" id="pane-inversion">
+        <div style="padding:12px;background:rgba(244,63,94,.05);border:1px solid rgba(244,63,94,.2);border-radius:6px;margin-bottom:14px;font-family:var(--mono);font-size:11px;color:var(--text);line-height:1.7;">
+          <strong style="color:var(--red)">Priority Inversion</strong> occurs when a high-priority process is blocked by a<br>
+          low-priority process holding a shared mutex. The fix is <strong style="color:var(--yellow)">Priority Inheritance</strong>:<br>
+          temporarily boost the low-priority holder to the blocked process's priority.<br>
+          <em style="color:var(--muted)">(This bug caused the Mars Pathfinder mission to reboot in 1997!)</em>
+        </div>
+        <div id="inv-events"><div class="inv-empty"><span>🔒</span>No priority inversions detected yet. Processes with PID divisible by 3 use mutexes.</div></div>
+      </div>
+
+      <!-- MEMORY MAP -->
+      <div class="tab-pane" id="pane-memory">
+        <div class="frag-metrics">
+          <div class="frag-card">
+            <div class="frag-val" id="int-frag" style="color:var(--orange)">0</div>
+            <div class="frag-lbl">Internal Fragmentation</div>
+          </div>
+          <div class="frag-card">
+            <div class="frag-val" id="ext-frag" style="color:var(--yellow)">0</div>
+            <div class="frag-lbl">External Fragmentation</div>
+          </div>
+        </div>
+        <div class="mem-bar-wrap" id="mem-bar"></div>
+        <div class="mem-blocks" id="mem-blocks"></div>
+        <div class="mem-freelist" id="mem-freelist">Free lists: —</div>
+      </div>
+
+      <!-- CPU CHART -->
+      <div class="tab-pane" id="pane-cpu" style="display:none">
+        <canvas id="c-cpu" height="160"></canvas>
+        <canvas id="c-wait" height="120"></canvas>
+        <canvas id="c-frag" height="100"></canvas>
+      </div>
+
+      <!-- STATS TABLE -->
+      <div class="tab-pane" id="pane-stats">
+        <table class="stats-tbl">
+          <thead>
+            <tr>
+              <th>PID</th><th>Arr</th><th>Burst</th><th>Mem</th><th>I/O</th>
+              <th>PriO→F</th><th>Start</th><th>Finish</th>
+              <th>Wait</th><th>TAT</th><th>Pre</th><th>MLFQ</th><th>State</th>
+            </tr>
+          </thead>
+          <tbody id="stats-body"></tbody>
+        </table>
+      </div>
+
+      <!-- LOG -->
+      <div class="tab-pane" id="pane-log">
+        <div class="log-scroll" id="log-scroll">
+          <div class="empty-msg"><span>📋</span>Events appear here during simulation</div>
+        </div>
+      </div>
+
+      <!-- MY COMPUTER PANE -->
+      <div class="tab-pane" id="pane-realpc" style="flex-direction:column;overflow:auto;padding:16px 20px;gap:14px">
+
+        <!-- Live System Stats Card -->
+        <div style="background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:14px;flex-shrink:0">
+          <div style="font-family:var(--head);font-size:9px;letter-spacing:2px;color:var(--muted);margin-bottom:12px">YOUR COMPUTER — LIVE STATS</div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px">
+            <div style="text-align:center;padding:10px;background:var(--surface);border-radius:4px">
+              <div style="font-family:var(--mono);font-size:22px;font-weight:700;color:var(--green)" id="ss-cpu">—</div>
+              <div style="font-family:var(--head);font-size:7px;letter-spacing:1px;color:var(--muted);margin-top:4px">CPU %</div>
+            </div>
+            <div style="text-align:center;padding:10px;background:var(--surface);border-radius:4px">
+              <div style="font-family:var(--mono);font-size:22px;font-weight:700;color:var(--purple)" id="ss-ram">—</div>
+              <div style="font-family:var(--head);font-size:7px;letter-spacing:1px;color:var(--muted);margin-top:4px">RAM %</div>
+            </div>
+            <div style="text-align:center;padding:10px;background:var(--surface);border-radius:4px">
+              <div style="font-family:var(--mono);font-size:22px;font-weight:700;color:var(--accent)" id="ss-procs">—</div>
+              <div style="font-family:var(--head);font-size:7px;letter-spacing:1px;color:var(--muted);margin-top:4px">PROCESSES</div>
+            </div>
+          </div>
+          <div style="font-family:var(--head);font-size:8px;letter-spacing:1px;color:var(--muted);margin-bottom:6px">TOP PROCESSES ON YOUR COMPUTER</div>
+          <div id="ss-top-procs" style="font-family:var(--mono);font-size:11px;color:var(--muted)">Click Refresh to load...</div>
+          <button onclick="fetchSystemStats()" style="margin-top:10px;font-family:var(--head);font-size:9px;letter-spacing:1px;padding:6px 14px;border-radius:4px;background:rgba(0,212,255,.1);border:1px solid rgba(0,212,255,.3);color:var(--accent);cursor:pointer">&#x21BB; Refresh Stats</button>
+        </div>
+
+        <!-- Import Real Processes Card -->
+        <div style="background:var(--panel);border:1px solid rgba(16,212,125,.25);border-radius:6px;padding:14px;flex-shrink:0">
+          <div style="font-family:var(--head);font-size:9px;letter-spacing:2px;color:var(--green);margin-bottom:10px">IMPORT REAL PROCESSES INTO SIMULATOR</div>
+          <div style="font-family:var(--mono);font-size:10px;color:var(--muted);margin-bottom:10px;line-height:1.7">
+            Click below to read your computer&#39;s actual running processes (Chrome, VS Code, etc.)
+            and map them into the simulator. Your teacher will see <em style="color:var(--text)">real apps being scheduled!</em>
+          </div>
+          <div id="real-proc-list" style="margin-bottom:10px"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button onclick="fetchRealProcesses()" style="font-family:var(--head);font-size:9px;letter-spacing:1px;padding:8px 16px;border-radius:4px;background:rgba(16,212,125,.15);border:1px solid rgba(16,212,125,.4);color:var(--green);cursor:pointer">&#x1F4BB; Fetch from My Computer</button>
+            <button onclick="loadRealIntoSim()" id="btn-load-real" disabled style="font-family:var(--head);font-size:9px;letter-spacing:1px;padding:8px 16px;border-radius:4px;background:rgba(0,212,255,.1);border:1px solid rgba(0,212,255,.3);color:var(--accent);cursor:pointer;opacity:.4">&#x25B6; Load into Simulator</button>
+          </div>
+        </div>
+
+        <!-- Comparison Panel -->
+        <div style="background:var(--panel);border:1px solid rgba(252,211,77,.2);border-radius:6px;padding:14px;flex-shrink:0">
+          <div style="font-family:var(--head);font-size:9px;letter-spacing:2px;color:var(--yellow);margin-bottom:8px">SIM vs REAL COMPARISON</div>
+          <div id="compare-panel" style="font-family:var(--mono);font-size:11px;color:var(--muted);line-height:1.7">
+            Import real processes first, then run the simulator to see comparison.
+          </div>
+        </div>
+
+      </div>
+
+
+      <!-- COMPARE ALL ALGORITHMS PANE -->
+      <div class="tab-pane" id="pane-compare" style="flex-direction:column;gap:0;overflow:hidden">
+
+        <!-- Top bar -->
+        <div style="padding:10px 20px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;flex-shrink:0;flex-wrap:wrap">
+          <div style="font-family:var(--head);font-size:9px;letter-spacing:2px;color:var(--muted)">ALL 5 ALGORITHMS RUNNING ON SAME PROCESS SET</div>
+          <div style="flex:1"></div>
+          <button id="btn-run-compare" onclick="runCompareAll()" style="font-family:var(--head);font-size:9px;letter-spacing:1px;padding:7px 18px;border-radius:4px;background:linear-gradient(135deg,#8b5cf6,#f97316);color:#fff;border:none;cursor:pointer">⚡ Run Compare</button>
+          <button id="btn-pdf" onclick="downloadPDF()" disabled style="font-family:var(--head);font-size:9px;letter-spacing:1px;padding:7px 18px;border-radius:4px;background:rgba(0,212,255,.1);border:1px solid rgba(0,212,255,.3);color:var(--accent);cursor:pointer;opacity:.4">⬇ Download PDF Report</button>
+        </div>
+
+        <!-- Content -->
+        <div style="flex:1;overflow:auto;padding:16px 20px" id="compare-content">
+          <div style="text-align:center;padding:60px 20px;color:var(--muted);font-family:var(--mono);font-size:12px">
+            <div style="font-size:32px;margin-bottom:12px;opacity:.3">⚡</div>
+            Click <strong style="color:var(--orange)">"Run Compare"</strong> or press <strong style="color:var(--orange)">"Compare All Algos"</strong> button<br>
+            to run FCFS · SJF · Priority · RR · MLFQ simultaneously on your process set.<br><br>
+            <span style="font-size:10px">After comparison, click "Download PDF Report" for a full printable analysis.</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</main>
+
+<script>
+'use strict';
+
+/* ── BUDDY MEMORY ── */
+class BuddyMemoryManager {
+  constructor(total=1024){
+    this.total=1<<Math.ceil(Math.log2(total));
+    this.minBlock=32; this.freeLists={}; this.allocMap={}; this.actualReq={};
+    this.freeLists[this.total]=[0];
+  }
+  _np2(n){return Math.max(this.minBlock,1<<Math.ceil(Math.log2(Math.max(n,1))));}
+  _buddy(a,s){return a^s;}
+  allocate(size){
+    const need=this._np2(size); let bs=need;
+    while(bs<=this.total){
+      if(this.freeLists[bs]?.length){
+        let addr=this.freeLists[bs].shift();
+        while(bs>need){bs>>=1;const b=addr+bs;(this.freeLists[bs]=this.freeLists[bs]||[]).push(b);this.freeLists[bs].sort((a,b)=>a-b);}
+        this.allocMap[addr]=need; this.actualReq[addr]=size; return addr;
+      } bs<<=1;
+    } return null;
+  }
+  free(addr){
+    if(!(addr in this.allocMap))return false;
+    let size=this.allocMap[addr]; delete this.allocMap[addr]; delete this.actualReq[addr];
+    while(size<this.total){
+      const bud=this._buddy(addr,size),lst=this.freeLists[size]||[],idx=lst.indexOf(bud);
+      if(idx!==-1){lst.splice(idx,1);addr=Math.min(addr,bud);size<<=1;}else break;
+    }
+    (this.freeLists[size]=this.freeLists[size]||[]).push(addr);
+    this.freeLists[size].sort((a,b)=>a-b); return true;
+  }
+  snapshot(){
+    let freeUnits=0,usedUnits=0,intFrag=0;
+    const freeBlocks={};
+    for(const[k,v]of Object.entries(this.freeLists)) if(v?.length){freeBlocks[k]=[...v];freeUnits+=+k*v.length;}
+    for(const[a,s]of Object.entries(this.allocMap)){usedUnits+=s;intFrag+=s-(this.actualReq[a]||s);}
+    const extFrag=freeUnits-(Math.max(0,...Object.entries(freeBlocks).filter(([,v])=>v.length).map(([k])=>+k))||0);
+    return{total:this.total,freeBlocks,allocs:{...this.allocMap},freeUnits,usedUnits,intFrag,extFrag:Math.max(0,extFrag)};
+  }
+}
+
+/* ── PROCESS ── */
+class Process{
+  constructor(pid,arrival,burst,mem,priority=5,ioBurst=0){
+    this.pid=pid;this.arrival=arrival;this.burst=burst;this.remaining=burst;
+    this.mem=mem;this.priority=priority;this.origPriority=priority;this.inheritedPriority=0;
+    this.ioBurst=ioBurst;this.ioRemaining=0;this.cpuBurstsDone=0;
+    this.state='NEW';this.wait=0;this.start=null;this.finish=null;this.memBlock=null;
+    this.mlfqLevel=0;this.ticksAtLevel=0;this.holdingMutex=-1;this.waitingMutex=-1;
+    this.preempts=0;this.ioCount=0;this.agingBoosts=0;
+  }
+  get tat(){return this.finish===null?null:this.finish-this.arrival;}
+}
+
+/* ── MUTEX ── */
+class Mutex{
+  constructor(id){this.id=id;this.holder=null;this.waiters=[];}
+  tryAcquire(proc,sched){
+    if(!this.holder){this.holder=proc;proc.holdingMutex=this.id;return true;}
+    if(this.holder.priority>proc.priority){
+      const op=this.holder.priority;
+      this.holder.inheritedPriority=op; this.holder.priority=proc.priority;
+      sched.inversions++;
+      sched.inversionLog.push({tick:sched.clock,highPid:proc.pid,highPrio:proc.priority,
+        lowPid:this.holder.pid,oldPrio:op,inheritedPrio:proc.priority});
+      sched.timeline.push({tick:sched.clock,event:'PRIORITY_INVERSION',
+        high_pid:proc.pid,high_prio:proc.priority,low_pid:this.holder.pid,old_prio:op});
+    }
+    proc.waitingMutex=this.id; proc.state='BLOCKED'; this.waiters.push(proc); return false;
+  }
+  release(proc,sched){
+    if(this.holder!==proc)return;
+    if(proc.inheritedPriority){proc.priority=proc.origPriority;proc.inheritedPriority=0;}
+    proc.holdingMutex=-1; this.holder=null;
+    sched.timeline.push({tick:sched.clock,event:'MUTEX',pid:proc.pid,action:'release',mutex:this.id});
+    if(this.waiters.length){
+      const best=this.waiters.reduce((a,b)=>a.priority<b.priority?a:b);
+      this.waiters=this.waiters.filter(p=>p!==best);
+      this.holder=best; best.holdingMutex=this.id; best.waitingMutex=-1; best.state='WAITING';
+      sched.blocked=sched.blocked.filter(p=>p!==best);
+      if(sched.algo==='MLFQ') sched._mlfqPush(best,0); else{sched.ready.push(best);sched._sort();}
+    }
+  }
+}
+
+/* ── SCHEDULER ── */
+const MLFQ_Q=[2,4,8];
+class DynamicScheduler{
+  constructor(mm,{quantum=3,aging=5,highLoad=0.80,lowPrioCutoff=8,algo='MLFQ'}={}){
+    this.mm=mm; this.quantum=quantum; this.aging=aging; this.highLoad=highLoad;
+    this.lowPrioCutoff=lowPrioCutoff; this.algo=algo;
+    this.all=[];this.ready=[];this.waitMem=[];this.ioQueue=[];this.blocked=[];this.done=[];
+    this.mlfq=[[],[],[]];
+    this.mutexes=[new Mutex(0),new Mutex(1)];
+    this.inversions=0; this.inversionLog=[];
+    this.current=null; this.ticksOn=0; this.clock=0;
+    this.busyTicks=0; this.window=[]; this.winSize=20;
+    this.timeline=[]; this.eventLog=[];
+    this.fragHistory=[];
+  }
+  addProcess(p){this.all.push(p);}
+  get util(){return this.window.length?this.window.reduce((a,b)=>a+b,0)/this.window.length:0;}
+  _sort(){
+    const k=this.algo==='FCFS'?p=>p.arrival:this.algo==='SJF'?p=>p.remaining:p=>p.priority;
+    if(k) this.ready.sort((a,b)=>k(a)-k(b));
+  }
+  _mlfqPush(p,lv){lv=Math.min(lv,2);p.mlfqLevel=lv;this.mlfq[lv].push(p);}
+  _mlfqTotal(){return this.mlfq.reduce((s,q)=>s+q.length,0);}
+  _admit(p){
+    const addr=this.mm.allocate(p.mem);
+    if(addr!==null){p.memBlock=addr;p.state='WAITING';if(this.algo==='MLFQ')this._mlfqPush(p,0);else{this.ready.push(p);this._sort();}return true;}
+    p.state='WAITING'; this.waitMem.push(p); return false;
+  }
+  _retryWait(){const r=[...this.waitMem];this.waitMem=[];r.forEach(p=>this._admit(p));}
+  _age(){
+    const all=[...this.ready,...this.waitMem,...this.blocked,...this.mlfq.flat()];
+    all.forEach(p=>{
+      if(p.wait>0&&p.wait%this.aging===0&&p.priority>1){
+        p.priority--;p.agingBoosts++;
+        this.timeline.push({tick:this.clock,event:'AGING',pid:p.pid,prio:p.priority});
+        this._log('AGING',`[T=${this.clock}] ↑ AGING P${p.pid} → priority ${p.priority}`);
+      }
+    });
+  }
+  _log(t,m){this.eventLog.push({type:t,msg:m,tick:this.clock});}
+  _tickIO(){
+    const rem=[];
+    this.ioQueue.forEach(p=>{
+      p.ioRemaining--;
+      if(p.ioRemaining<=0){
+        p.state='WAITING';p.ioCount++;
+        if(this.algo==='MLFQ')this._mlfqPush(p,0);else{this.ready.push(p);this._sort();}
+        this._log('IO_DONE',`[T=${this.clock}] P${p.pid} I/O done`);
+        this.timeline.push({tick:this.clock,event:'IO_DONE',pid:p.pid,io_count:p.ioCount});
+      }else{
+        rem.push(p);
+        this.timeline.push({tick:this.clock,event:'IO',pid:p.pid,io_remaining:p.ioRemaining});
+      }
+    });
+    this.ioQueue=rem;
+  }
+  _pickNext(hiLoad){
+    if(this.algo==='MLFQ'){
+      for(let lv=0;lv<3;lv++){
+        for(let i=0;i<this.mlfq[lv].length;i++){
+          const p=this.mlfq[lv][i];
+          if(hiLoad&&p.priority>=this.lowPrioCutoff) continue;
+          this.mlfq[lv].splice(i,1); return p;
+        }
+      } return null;
+    } else {
+      for(let i=0;i<this.ready.length;i++){
+        const p=this.ready[i];
+        if(hiLoad&&p.priority>=this.lowPrioCutoff) continue;
+        this.ready.splice(i,1); return p;
+      } return null;
+    }
+  }
+
+  tick(){
+    this.clock++;
+    /* Arrive */
+    this.all.forEach(p=>{
+      if(p.state==='NEW'&&p.arrival<=this.clock){
+        this._log('ARRIVE',`[T=${this.clock}] P${p.pid} arrived (burst=${p.burst},mem=${p.mem},prio=${p.priority},io=${p.ioBurst})`);
+        this.timeline.push({tick:this.clock,event:'ARRIVE',pid:p.pid});
+        if(!this._admit(p)) this._log('MEM',`[T=${this.clock}] P${p.pid} waiting for memory`);
+      }
+    });
+    /* I/O */
+    this._tickIO();
+    const u=this.util,hiLoad=u>this.highLoad;
+
+    /* Schedule */
+    if(!this.current){
+      let p=this._pickNext(hiLoad);
+      if(p){
+        /* Mutex: low-prio (>=6) grabs mutex 0; high-prio (<=3) also needs it → inversion */
+        if(p.cpuBurstsDone===0&&p.holdingMutex<0&&p.waitingMutex<0){
+          if(p.priority>=6){
+            this.mutexes[0].tryAcquire(p,this); // grab eagerly (low-prio)
+          } else if(p.priority<=3&&this.mutexes[0].holder!==null){
+            // high-prio also needs mutex 0 → Priority Inversion!
+            if(!this.mutexes[0].tryAcquire(p,this)){
+              this.blocked.push(p); p=null;
+            }
+          }
+        }
+        if(p){
+          this.current=p; this.ticksOn=0;
+          if(p.start===null) p.start=this.clock;
+          p.state='RUNNING';
+          const reason=this.algo==='MLFQ'?`Queue ${p.mlfqLevel} (q=${MLFQ_Q[p.mlfqLevel]})`:`${this.algo} selection`;
+          this._log('SCHEDULE',`[T=${this.clock}] → P${p.pid} (prio=${p.priority},rem=${p.remaining},${reason})`);
+          this.timeline.push({tick:this.clock,event:'SCHEDULE',pid:p.pid,prio:p.priority,remaining:p.remaining,algo:this.algo,mlfq_level:p.mlfqLevel,reason});
+        }
+      }
+    }
+
+    /* Execute */
+    if(this.current){
+      const cp=this.current;
+      cp.remaining--;this.ticksOn++;cp.ticksAtLevel++;this.busyTicks++;this.window.push(1);
+      /* BUG FIX: single RUN event only (removed duplicate from schedule step) */
+      this.timeline.push({tick:this.clock,event:'RUN',pid:cp.pid,remaining:cp.remaining,prio:cp.priority,mlfq_level:cp.mlfqLevel});
+      if(cp.remaining<=0){
+        if(cp.ioBurst>0&&cp.cpuBurstsDone===0){
+          cp.state='IO_WAIT';cp.ioRemaining=cp.ioBurst;cp.cpuBurstsDone++;
+          if(cp.holdingMutex>=0) this.mutexes[cp.holdingMutex].release(cp,this);
+          this._log('IO_START',`[T=${this.clock}] P${cp.pid} → I/O for ${cp.ioBurst} ticks`);
+          this.timeline.push({tick:this.clock,event:'IO_START',pid:cp.pid,io_burst:cp.ioBurst});
+          this.ioQueue.push(cp); this.current=null; this.ticksOn=0;
+        } else {
+          cp.state='COMPLETED';cp.finish=this.clock;
+          if(cp.holdingMutex>=0) this.mutexes[cp.holdingMutex].release(cp,this);
+          this._log('COMPLETE',`[T=${this.clock}] ✓ P${cp.pid} done — TAT=${cp.tat}, WT=${cp.wait}`);
+          this.timeline.push({tick:this.clock,event:'COMPLETE',pid:cp.pid,turnaround:cp.tat,waiting:cp.wait,preempts:cp.preempts});
+          this.mm.free(cp.memBlock); this.done.push(cp);
+          this.current=null; this.ticksOn=0; this._retryWait();
+        }
+      } else {
+        const q=this.algo==='MLFQ'?MLFQ_Q[cp.mlfqLevel]:this.quantum;
+        const hw=this.algo==='MLFQ'?this._mlfqTotal()>0:this.ready.length>0;
+        if(this.ticksOn>=q&&hw){
+          cp.state='WAITING';cp.preempts++;
+          this._log('PREEMPT',`[T=${this.clock}] ↺ P${cp.pid} preempted`);
+          this.timeline.push({tick:this.clock,event:'PREEMPT',pid:cp.pid,mlfq_level:cp.mlfqLevel});
+          if(this.algo==='MLFQ'){
+            const nl=Math.min(cp.mlfqLevel+1,2);
+            this.timeline.push({tick:this.clock,event:'MLFQ_DEMOTE',pid:cp.pid,from:cp.mlfqLevel,to:nl});
+            this._mlfqPush(cp,nl);
+          } else {this.ready.push(cp);this._sort();}
+          this.current=null; this.ticksOn=0;
+        }
+      }
+    } else {this.window.push(0);this._log('IDLE',`[T=${this.clock}] CPU IDLE`);this.timeline.push({tick:this.clock,event:'IDLE'});}
+    if(this.window.length>this.winSize) this.window.shift();
+
+    /* Waiting times */
+    [...this.ready,...this.waitMem,...this.blocked,...this.mlfq.flat()].forEach(p=>p.wait++);
+    this._age();
+
+    /* Frag snapshot */
+    const snap=this.mm.snapshot();
+    if(this.clock%5===0) this.fragHistory.push({tick:this.clock,intFrag:snap.intFrag,extFrag:snap.extFrag});
+
+    return this.eventLog.slice(-25);
+  }
+  allDone(){return this.all.every(p=>p.state==='COMPLETED');}
+  get cpuUtil(){return this.clock>0?this.busyTicks/this.clock:0;}
+}
+
+/* ── COLORS ── */
+const COLORS=['#00d4ff','#8b5cf6','#f97316','#10d47d','#f472b6',
+              '#38bdf8','#fb923c','#a3e635','#e879f9','#34d399','#fcd34d','#f43f5e'];
+const pcolor=pid=>COLORS[(pid-1)%COLORS.length];
+const IO_COLOR='rgba(139,92,246,0.6)';
+const BLOCKED_COLOR='rgba(244,63,94,0.5)';
+
+/* ── DEFAULTS ── */
+const DEFAULT_PROCS=[
+  [1,0,8,128,3,4],[2,1,5,256,7,0],[3,2,12,64,5,3],[4,3,4,512,1,0],
+  [5,5,6,128,9,2],[6,8,3,64,2,0],[7,10,10,256,6,4],[8,12,7,128,4,0]
+];
+
+/* ── STATE ── */
+let sim=null,running=false,timer=null,nextPid=9;
+let cpuHist=[],waitHist=[],fragHist=[];
+let selectedAlgo=4;
+
+function buildSim(){
+  const q=+document.getElementById('sl-q').value;
+  const a=+document.getElementById('sl-a').value;
+  const algoMap={0:'FCFS',1:'SJF',2:'Priority',3:'RR',4:'MLFQ'};
+  const mm=new BuddyMemoryManager(1024);
+  const s=new DynamicScheduler(mm,{quantum:q,aging:a,algo:algoMap[selectedAlgo]});
+  DEFAULT_PROCS.forEach(([pid,arr,burst,mem,prio,io])=>s.addProcess(new Process(pid,arr,burst,mem,prio,io)));
+  return s;
+}
+
+function resetSim(){
+  clearInterval(timer);running=false;
+  setStatus('IDLE','');
+  const btnRun=document.getElementById('btn-run');
+  const btnStep=document.getElementById('btn-step');
+  const btnPause=document.getElementById('btn-pause');
+  if(btnRun) btnRun.disabled=false;
+  if(btnStep) btnStep.disabled=false;
+  if(btnPause) btnPause.disabled=true;
+  sim=buildSim();cpuHist=[];waitHist=[];fragHist=[];
+  const logEl=document.getElementById('log-scroll');
+  if(logEl) logEl.innerHTML='<div class="empty-msg"><span>📋</span>Events appear here during simulation</div>';
+  const invEl=document.getElementById('inv-events');
+  if(invEl) invEl.innerHTML='<div class="inv-empty"><span>🔒</span>No priority inversions detected yet. Processes with PID divisible by 3 use mutexes.</div>';
+  // Switch to gantt tab on reset so user always sees something
+  switchTab('gantt');
+  renderAll();
+}
+
+/* ── STATUS ── */
+function setStatus(state,pid){
+  const dot=document.getElementById('status-dot');
+  const txt=document.getElementById('status-text');
+  const run=document.getElementById('m-running');
+  dot.className='dot '+state.toLowerCase();
+  txt.textContent=state;
+  run.textContent=pid||'—';
+}
+
+/* ── RENDER ── */
+function renderAll(){
+  if(!sim){ console.warn('renderAll: sim not ready'); return; }
+  renderMetrics();
+  renderProcList();
+  renderMemMap();
+  renderGantt();
+  renderMLFQ();
+  renderInversion();
+  renderStats();
+  renderCPUChart();
+}
+
+function renderMetrics(){
+  const snap=sim.mm.snapshot();
+  document.getElementById('m-clk').textContent=sim.clock;
+  document.getElementById('m-util').textContent=(sim.util*100).toFixed(0)+'%';
+  document.getElementById('m-mem').textContent=snap.freeUnits;
+  document.getElementById('m-done').textContent=sim.done.length;
+  document.getElementById('m-inv').textContent=sim.inversions;
+  document.getElementById('proc-count').textContent=sim.all.length+' procs';
+  const d=sim.done;
+  if(d.length) document.getElementById('m-wait') && (document.getElementById('m-wait').textContent=(d.reduce((s,p)=>s+p.wait,0)/d.length).toFixed(1));
+  const u=sim.util;
+  const uEl=document.getElementById('m-util');
+  uEl.style.color=u>0.8?'var(--red)':u>0.5?'var(--yellow)':'var(--green)';
+  const cp=sim.current;
+  if(cp){document.getElementById('m-running').textContent=`P${cp.pid}`;document.getElementById('m-running').style.color=pcolor(cp.pid);setStatus('RUNNING',`P${cp.pid}`);}
+  else if(sim.allDone()) setStatus('DONE','—');
+  else if(!running) setStatus('PAUSED','—');
+}
+
+function renderProcList(){
+  const c=document.getElementById('proc-list'); c.innerHTML='';
+  const ord={RUNNING:0,IO_WAIT:1,BLOCKED:2,WAITING:3,NEW:4,COMPLETED:5};
+  [...sim.all].sort((a,b)=>(ord[a.state]??6)-(ord[b.state]??6)).forEach(p=>{
+    const pct=((p.burst-p.remaining)/p.burst*100).toFixed(0);
+    const col=pcolor(p.pid);
+    const d=document.createElement('div');
+    d.className=`proc-card ${p.state}`;
+    const mlfqDots=[0,1,2].map(i=>`<div class="mlfq-dot ${i===p.mlfqLevel?'active':''}"></div>`).join('');
+    d.innerHTML=`
+      <div class="proc-top">
+        <div class="proc-pid" style="color:${col}">P${p.pid}</div>
+        <div class="proc-badge badge-${p.state}">${p.state}</div>
+      </div>
+      <div class="proc-stats">
+        <div class="ps">Burst <span>${p.burst}</span></div>
+        <div class="ps">Rem <span>${p.remaining}</span></div>
+        <div class="ps">Mem <span>${p.mem}</span></div>
+        <div class="ps">Prio <span>${p.priority}</span></div>
+        <div class="ps">Wait <span>${p.wait}</span></div>
+        <div class="ps">I/O <span>${p.ioBurst>0?p.ioBurst+'t':'-'}</span></div>
+      </div>
+      ${p.state!=='COMPLETED'?`<div class="mlfq-bar">${mlfqDots}<span style="font-family:var(--mono);font-size:8px;color:var(--muted);margin-left:4px">Q${p.mlfqLevel}</span></div>`:''}
+      <div class="proc-prog"><div class="proc-prog-fill" style="width:${pct}%;background:${col}"></div></div>`;
+    c.appendChild(d);
+  });
+}
+
+/* ── GANTT CHART ── */
+function renderGantt(){
+  const canvas=document.getElementById('gantt-canvas');
+  const wrap=canvas.parentElement;
+  if(!sim||!sim.timeline.length){canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);return;}
+  const tl=sim.timeline;
+  const maxTick=tl[tl.length-1].tick;
+  const pids=[...new Set(sim.all.map(p=>p.pid))].sort((a,b)=>a-b);
+  const ROW_H=28,PAD_LEFT=44,PAD_TOP=20,CELL=14;
+  const W=Math.max(wrap.clientWidth-4,PAD_LEFT+maxTick*CELL+20);
+  const H=PAD_TOP+(pids.length+1)*ROW_H+30;
+  canvas.width=W; canvas.height=H;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='#080c14'; ctx.fillRect(0,0,W,H);
+
+  /* tick markers */
+  ctx.fillStyle='#4a6080'; ctx.font='8px Share Tech Mono';
+  for(let t=1;t<=maxTick;t++){
+    if(t%5===0){ctx.fillText(t,PAD_LEFT+t*CELL-4,PAD_TOP-4);}
+    if(t%5===0){ctx.strokeStyle='rgba(22,32,64,.5)';ctx.lineWidth=0.5;ctx.beginPath();ctx.moveTo(PAD_LEFT+t*CELL,PAD_TOP);ctx.lineTo(PAD_LEFT+t*CELL,H-20);ctx.stroke();}
+  }
+
+  /* Build tick→events map */
+  const tickMap={};
+  tl.forEach(ev=>{
+    if(!tickMap[ev.tick]) tickMap[ev.tick]={};
+    const m=tickMap[ev.tick];
+    if(ev.event==='RUN') m[ev.pid]='run';
+    else if(ev.event==='IDLE') m._idle=true;
+    else if(ev.event==='PREEMPT') m[ev.pid]='preempt';
+    else if(ev.event==='COMPLETE') {if(!m[ev.pid]) m[ev.pid]='done';}
+    else if(ev.event==='IO_START'||ev.event==='IO') m[ev.pid]='io';
+    else if(ev.event==='IO_DONE') m[ev.pid]='io_done';
+  });
+
+  /* Process rows */
+  pids.forEach((pid,row)=>{
+    const y=PAD_TOP+row*ROW_H;
+    const col=pcolor(pid);
+    ctx.fillStyle='#4a6080'; ctx.font='10px Share Tech Mono'; ctx.textAlign='right';
+    ctx.fillText(`P${pid}`,PAD_LEFT-4,y+ROW_H/2+4);
+    ctx.textAlign='left';
+    /* Row bg */
+    ctx.fillStyle=row%2===0?'rgba(12,17,32,.3)':'rgba(8,12,20,.3)';
+    ctx.fillRect(PAD_LEFT,y,maxTick*CELL,ROW_H-2);
+    for(let t=1;t<=maxTick;t++){
+      const m=tickMap[t]||{};
+      const x=PAD_LEFT+(t-1)*CELL, bw=CELL-1;
+      if(m[pid]==='run'){
+        ctx.fillStyle=col; ctx.fillRect(x,y+2,bw,ROW_H-6);
+        if(CELL>=12){ctx.fillStyle='rgba(0,0,0,.7)';ctx.font='7px Share Tech Mono';ctx.fillText('▶',x+2,y+ROW_H-8);}
+      } else if(m[pid]==='preempt'){
+        ctx.fillStyle='rgba(244,63,94,.8)'; ctx.fillRect(x,y+2,bw,ROW_H-6);
+        ctx.fillStyle='#fff';ctx.font='7px Share Tech Mono';ctx.fillText('↺',x+2,y+ROW_H-8);
+      } else if(m[pid]==='io'||m[pid]==='io_done'){
+        ctx.fillStyle=IO_COLOR; ctx.fillRect(x,y+2,bw,ROW_H-6);
+        ctx.fillStyle='#fff';ctx.font='7px Share Tech Mono';ctx.fillText('I',x+3,y+ROW_H-8);
+      } else if(m[pid]==='done'){
+        ctx.fillStyle=col+'44'; ctx.fillRect(x,y+2,bw,ROW_H-6);
+        ctx.fillStyle=col;ctx.font='7px Share Tech Mono';ctx.fillText('✓',x+2,y+ROW_H-8);
+      }
+    }
+  });
+
+  /* IDLE row */
+  const idleY=PAD_TOP+pids.length*ROW_H;
+  ctx.fillStyle='#4a6080'; ctx.font='9px Share Tech Mono'; ctx.textAlign='right';
+  ctx.fillText('IDLE',PAD_LEFT-4,idleY+ROW_H/2+4); ctx.textAlign='left';
+  for(let t=1;t<=maxTick;t++){
+    const m=tickMap[t]||{};
+    if(m._idle){ctx.fillStyle='rgba(74,96,128,.3)';ctx.fillRect(PAD_LEFT+(t-1)*CELL,idleY+2,CELL-1,ROW_H-6);}
+  }
+
+  /* Legend */
+  const lg=document.getElementById('gantt-legend');
+  lg.innerHTML=`
+    <div class="gantt-leg"><div class="gantt-leg-box" style="background:var(--accent)"></div>Running</div>
+    <div class="gantt-leg"><div class="gantt-leg-box" style="background:rgba(244,63,94,.8)"></div>Preempted</div>
+    <div class="gantt-leg"><div class="gantt-leg-box" style="background:${IO_COLOR}"></div>I/O Wait</div>
+    <div class="gantt-leg"><div class="gantt-leg-box" style="background:rgba(0,212,255,.25)"></div>Done</div>
+    <div class="gantt-leg"><div class="gantt-leg-box" style="background:rgba(74,96,128,.3)"></div>CPU Idle</div>`;
+}
+
+/* ── MLFQ VIEW ── */
+function renderMLFQ(){
+  if(sim.algo!=='MLFQ'){document.getElementById('pane-mlfq').style.opacity='0.4';return;}
+  document.getElementById('pane-mlfq').style.opacity='1';
+  [0,1,2].forEach(lv=>{
+    const el=document.getElementById(`mlfq-q${lv}`);
+    const procs=sim.mlfq[lv];
+    if(!procs.length){el.innerHTML='<span style="color:var(--muted);font-family:var(--mono);font-size:10px">empty</span>';return;}
+    el.innerHTML=procs.map(p=>{
+      const col=pcolor(p.pid);
+      return `<div class="mlfq-proc-chip" style="background:${col}22;color:${col};border:1px solid ${col}44">P${p.pid} (prio=${p.priority})</div>`;
+    }).join('');
+  });
+}
+
+/* ── PRIORITY INVERSION ── */
+function renderInversion(){
+  const c=document.getElementById('inv-events');
+  if(!sim.inversionLog.length){
+    c.innerHTML='<div class="inv-empty"><span>🔒</span>No priority inversions detected yet.</div>'; return;
+  }
+  document.getElementById('m-inv').textContent=sim.inversions;
+  c.innerHTML=sim.inversionLog.map(e=>`
+    <div class="inv-card">
+      <div class="inv-title">⚠ Priority Inversion @ T=${e.tick}</div>
+      <div class="inv-detail">
+        <strong style="color:var(--accent)">P${e.highPid}</strong> (high-priority=${e.highPrio}) blocked by<br>
+        <strong style="color:var(--yellow)">P${e.lowPid}</strong> (priority was=${e.oldPrio}, holding mutex)<br>
+        <strong style="color:var(--green)">Fix applied:</strong> P${e.lowPid} priority inherited → ${e.inheritedPrio}<br>
+        <em style="color:var(--muted)">After P${e.lowPid} releases mutex, its priority reverts to ${e.oldPrio}.</em>
+      </div>
+    </div>`).join('');
+}
+
+/* ── MEMORY MAP ── */
+function renderMemMap(){
+  const snap=sim.mm.snapshot();
+  document.getElementById('int-frag').textContent=snap.intFrag;
+  document.getElementById('ext-frag').textContent=snap.extFrag;
+  const bar=document.getElementById('mem-bar');
+  bar.innerHTML='';
+  const segs=[];
+  for(const[addr,size]of Object.entries(snap.allocs)){
+    const p=sim.all.find(x=>x.memBlock===+addr);
+    segs.push({addr:+addr,size,type:'used',pid:p?.pid??'?'});
+  }
+  for(const[size,addrs]of Object.entries(snap.freeBlocks)) addrs.forEach(a=>segs.push({addr:a,size:+size,type:'free'}));
+  segs.sort((a,b)=>a.addr-b.addr);
+  segs.forEach(s=>{
+    const d=document.createElement('div'); d.className='mem-bar-seg';
+    d.style.left=(s.addr/snap.total*100)+'%'; d.style.width=(s.size/snap.total*100)+'%';
+    if(s.type==='used'){const col=pcolor(s.pid);d.style.background=col+'33';d.style.color=col;d.textContent=`P${s.pid}`;}
+    else{d.style.background='rgba(22,32,64,.6)';d.style.color='var(--muted)';d.textContent='·';}
+    bar.appendChild(d);
+  });
+  const grid=document.getElementById('mem-blocks'); grid.innerHTML='';
+  segs.forEach(s=>{
+    const d=document.createElement('div'); d.className=`mem-block ${s.type}`;
+    if(s.type==='used'){const col=pcolor(s.pid);d.style.borderColor=col+'44';
+      d.innerHTML=`<div class="mb-pid" style="color:${col}">P${s.pid}</div><div class="mb-info">${s.size}u @ ${s.addr}</div>`;}
+    else d.innerHTML=`<div class="mb-pid" style="color:var(--muted)">FREE</div><div class="mb-info">${s.size}u @ ${s.addr}</div>`;
+    grid.appendChild(d);
+  });
+  const fl=Object.entries(snap.freeBlocks).filter(([,v])=>v.length).map(([k,v])=>`${k}→[${v.join(',')}]`).join('  ');
+  document.getElementById('mem-freelist').textContent=fl?'Free lists: '+fl:'Free lists: (fully allocated)';
+}
+
+/* ── CPU CHARTS ── */
+function renderCPUChart(){
+  const wrap=document.getElementById('pane-cpu');
+  const W=wrap.clientWidth-40||700;
+  ['c-cpu','c-wait','c-frag'].forEach(id=>{const c=document.getElementById(id);c.width=W;});
+  const ctx1=document.getElementById('c-cpu').getContext('2d');
+  const ctx2=document.getElementById('c-wait').getContext('2d');
+  const ctx3=document.getElementById('c-frag').getContext('2d');
+  drawBg(ctx1,W,160);drawBg(ctx2,W,120);drawBg(ctx3,W,100);
+  if(cpuHist.length<2){
+    placeholder(ctx1,W,160,'CPU UTILISATION % — run simulation');
+    placeholder(ctx2,W,120,'AVG WAIT TIME');
+    placeholder(ctx3,W,100,'FRAGMENTATION — internal (orange) + external (yellow)');
+    return;
+  }
+  drawGrid(ctx1,W,160,0,100,'CPU UTIL %');drawLine(ctx1,W,160,cpuHist,0,100,'#00d4ff',true);
+  const mw=Math.max(...waitHist,1);
+  drawGrid(ctx2,W,120,0,mw,'AVG WAIT (ticks)');drawLine(ctx2,W,120,waitHist,0,mw,'#f97316',false);
+  const ih=sim.fragHistory.map(f=>f.intFrag),eh=sim.fragHistory.map(f=>f.extFrag);
+  if(ih.length>1){
+    const mx=Math.max(...ih,...eh,1);
+    drawGrid(ctx3,W,100,0,mx,'FRAGMENTATION');
+    drawLine(ctx3,W,100,ih,0,mx,'#f97316',false);
+    drawLine(ctx3,W,100,eh,0,mx,'#fcd34d',false);
+  }
+}
+function drawBg(ctx,W,H){ctx.fillStyle='#080c14';ctx.fillRect(0,0,W,H);}
+function drawGrid(ctx,W,H,min,max,label){
+  const pad=44;
+  ctx.strokeStyle='#162040';ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){const y=H-20-i*((H-30)/4);ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(W-10,y);ctx.stroke();ctx.fillStyle='#4a6080';ctx.font='9px Share Tech Mono';ctx.textAlign='right';ctx.fillText(Math.round(min+(max-min)*i/4),pad-4,y+4);}
+  ctx.textAlign='left';ctx.fillStyle='#4a6080';ctx.font='9px Share Tech Mono';ctx.fillText(label,pad+4,12);
+}
+function drawLine(ctx,W,H,data,min,max,color,fill=false){
+  if(data.length<2)return;
+  const pad=44,xStep=(W-pad-10)/(data.length-1);
+  ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=2;
+  data.forEach((v,i)=>{const x=pad+i*xStep,y=H-20-(v-min)/(max-min||1)*(H-30);i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);});
+  ctx.stroke();
+  if(fill){const l=data.length-1;ctx.lineTo(pad+l*xStep,H-20);ctx.lineTo(pad,H-20);ctx.closePath();ctx.fillStyle=color+'18';ctx.fill();}
+}
+function placeholder(ctx,W,H,txt){ctx.fillStyle='#162040';ctx.font='11px Share Tech Mono';ctx.textAlign='center';ctx.fillText(txt,W/2,H/2);ctx.textAlign='left';}
+
+/* ── STATS ── */
+function renderStats(){
+  const tb=document.getElementById('stats-body'); tb.innerHTML='';
+  sim.all.slice().sort((a,b)=>a.pid-b.pid).forEach(p=>{
+    const col=pcolor(p.pid);
+    const tr=document.createElement('tr');
+    tr.innerHTML=`
+      <td style="color:${col};font-weight:700">P${p.pid}</td>
+      <td>${p.arrival}</td><td>${p.burst}</td><td>${p.mem}</td><td>${p.ioBurst||'-'}</td>
+      <td>${p.origPriority}→${p.priority}</td>
+      <td>${p.start??'—'}</td><td>${p.finish??'—'}</td>
+      <td>${p.wait}</td><td>${p.tat??'—'}</td><td>${p.preempts}</td>
+      <td>Q${p.mlfqLevel}</td>
+      <td><span class="proc-badge badge-${p.state}">${p.state}</span></td>`;
+    tb.appendChild(tr);
+  });
+}
+
+/* ── LOG ── */
+function appendLog(events){
+  const scroll=document.getElementById('log-scroll');
+  if(scroll.querySelector('.empty-msg')) scroll.innerHTML='';
+  events.forEach(ev=>{
+    const d=document.createElement('div');
+    d.className=`log-line ${ev.type}`;
+    d.textContent=ev.msg;
+    scroll.appendChild(d);
+  });
+  scroll.scrollTop=scroll.scrollHeight;
+}
+
+/* ── SIM LOOP ── */
+function startSim(){
+  if(!sim||running)return;
+  running=true;
+  document.getElementById('btn-run').disabled=true;
+  document.getElementById('btn-step').disabled=true;
+  document.getElementById('btn-pause').disabled=false;
+  setStatus('RUNNING','');
+  const speed=+document.getElementById('sl-s').value;
+  const delay=Math.max(40,560-speed*50);
+  document.querySelectorAll('.sdot').forEach((d,i)=>d.classList.toggle('on',speed>i*2));
+  timer=setInterval(()=>{
+    if(!sim||sim.allDone()||sim.clock>=500){
+      clearInterval(timer);running=false;
+      document.getElementById('btn-run').disabled=false;
+      document.getElementById('btn-step').disabled=false;
+      document.getElementById('btn-pause').disabled=true;
+      setStatus('DONE','—');renderAll();return;
+    }
+    const evts=sim.tick();
+    appendLog(evts);
+    cpuHist.push(sim.util*100);
+    const active=sim.all.filter(p=>p.state!=='COMPLETED');
+    waitHist.push(active.length?active.reduce((s,p)=>s+p.wait,0)/active.length:0);
+    renderAll();
+  },delay);
+}
+
+function stepSim(){
+  if(!sim||running)return;
+  if(sim.allDone()||sim.clock>=500){setStatus('DONE','—');return;}
+  const evts=sim.tick();
+  appendLog(evts);
+  cpuHist.push(sim.util*100);
+  const active=sim.all.filter(p=>p.state!=='COMPLETED');
+  waitHist.push(active.length?active.reduce((s,p)=>s+p.wait,0)/active.length:0);
+  renderAll();
+}
+
+/* ── WIRING ── */
+document.getElementById('btn-run').addEventListener('click',startSim);
+document.getElementById('btn-step').addEventListener('click',stepSim);
+document.getElementById('btn-pause').addEventListener('click',()=>{
+  clearInterval(timer);running=false;
+  document.getElementById('btn-run').disabled=false;
+  document.getElementById('btn-step').disabled=false;
+  document.getElementById('btn-pause').disabled=true;
+  setStatus('PAUSED','');
+});
+document.getElementById('btn-reset').addEventListener('click',resetSim);
+
+/* Algo buttons */
+document.querySelectorAll('.algo-btn').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    document.querySelectorAll('.algo-btn').forEach(b=>b.classList.remove('active'));
+    btn.classList.add('active');
+    selectedAlgo=+btn.dataset.algo;
+    resetSim();
+  });
+});
+
+/* Sliders */
+[['sl-q','lbl-q'],['sl-a','lbl-a'],['sl-s','lbl-s']].forEach(([sid,lid])=>{
+  document.getElementById(sid).addEventListener('input',()=>{
+    document.getElementById(lid).textContent=document.getElementById(sid).value;
+  });
+});
+
+/* ── UNIFIED TAB HANDLER (handles all tabs including compare/realpc) ── */
+function switchTab(tabName) {
+  // Deactivate all tabs and panes
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-pane').forEach(p => {
+    p.classList.remove('active');
+    p.style.display = '';
+  });
+  // Activate the selected tab button
+  const tabEl = document.querySelector(`.tab[data-tab="${tabName}"]`);
+  if (tabEl) tabEl.classList.add('active');
+  // Activate the pane
+  const pane = document.getElementById('pane-' + tabName);
+  if (!pane) { console.warn('No pane for tab:', tabName); return; }
+  pane.classList.add('active');
+  pane.style.display = 'flex';
+  // Tab-specific actions
+  if (tabName === 'cpu')    requestAnimationFrame(() => renderCPUChart());
+  if (tabName === 'gantt')  requestAnimationFrame(() => renderGantt());
+  if (tabName === 'realpc') setTimeout(() => fetchSystemStats(), 100);
+}
+
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => switchTab(tab.dataset.tab));
+});
+
+/* Add process */
+document.getElementById('btn-add').addEventListener('click',()=>{
+  if(!sim)return;
+  const burst=+document.getElementById('i-burst').value||6;
+  const mem=+document.getElementById('i-mem').value||128;
+  const prio=+document.getElementById('i-prio').value||5;
+  const arr=+document.getElementById('i-arr').value||sim.clock;
+  const io=+document.getElementById('i-io').value||0;
+  sim.addProcess(new Process(nextPid++,arr,burst,mem,prio,io));
+  renderAll();
+});
+
+/* Backend check */
+async function checkBackend(){
+  try{
+    const res=await fetch('/health',{signal:AbortSignal.timeout(800)});
+    if(res.ok){
+      const d=await res.json();
+      const b=document.getElementById('backend-badge');
+      if(d.c_backend){b.textContent='C BACKEND';b.className='backend-badge c';}
+      else{b.textContent='PY BACKEND';b.className='backend-badge py';}
+    }
+  }catch{document.getElementById('backend-badge').textContent='JS SIM';document.getElementById('backend-badge').className='backend-badge py';}
+}
+
+
+/* ═══════════════════════════════════════════════
+   REAL COMPUTER INTEGRATION (psutil)
+═══════════════════════════════════════════════ */
+
+let realProcsData = [];       // fetched from /real-processes
+let sysStatsTimer = null;     // polling timer for live stats
+
+const PCOLORS=['#00d4ff','#8b5cf6','#f97316','#10d47d','#f472b6',
+               '#38bdf8','#fb923c','#a3e635','#e879f9','#34d399'];
+
+async function fetchRealProcesses() {
+  const btn = document.querySelector('[onclick="fetchRealProcesses()"]');
+  const origText = btn.innerHTML;
+  btn.innerHTML = '⏳ Reading your computer...';
+  btn.disabled = true;
+
+  try {
+    const res = await fetch('/real-processes', {signal: AbortSignal.timeout(5000)});
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+
+    if (data.error) throw new Error(data.error);
+
+    realProcsData = data.processes || [];
+    renderRealProcList(realProcsData);
+
+    // Enable load button
+    const loadBtn = document.getElementById('btn-load-real');
+    loadBtn.disabled = false;
+    loadBtn.style.opacity = '1';
+
+    // Show comparison panel hint
+    document.getElementById('compare-panel').innerHTML =
+      `<span style="color:var(--green)">✓ ${realProcsData.length} real processes fetched.</span><br>` +
+      `Click "Load into Simulator" then press RUN to simulate them!`;
+
+  } catch(e) {
+    document.getElementById('real-proc-list').innerHTML =
+      `<div style="color:var(--red);font-family:var(--mono);font-size:11px;padding:8px;background:rgba(244,63,94,.08);border-radius:4px;border:1px solid rgba(244,63,94,.2)">` +
+      `⚠ ${e.message}<br><br>` +
+      `Make sure the Python server is running:<br>` +
+      `<code style="color:var(--accent)">python simulator.py --serve</code></div>`;
+  } finally {
+    btn.innerHTML = origText;
+    btn.disabled = false;
+  }
+}
+
+function renderRealProcList(procs) {
+  const el = document.getElementById('real-proc-list');
+  if (!procs.length) {
+    el.innerHTML = '<div style="color:var(--muted);font-family:var(--mono);font-size:11px">No processes found.</div>';
+    return;
+  }
+  let html = `<div style="font-family:var(--head);font-size:8px;letter-spacing:1px;color:var(--muted);margin-bottom:6px">FETCHED ${procs.length} REAL PROCESSES:</div>`;
+  html += `<div style="border:1px solid var(--border);border-radius:4px;overflow:hidden">`;
+
+  // Header row
+  html += `<div style="display:grid;grid-template-columns:50px 110px 60px 55px 50px 45px 40px;gap:0;padding:5px 8px;background:var(--surface);font-family:var(--head);font-size:7px;letter-spacing:1px;color:var(--muted)">
+    <span>PID</span><span>NAME</span><span>REAL MEM</span><span>CPU%</span><span>BURST</span><span>PRIO</span><span>I/O</span></div>`;
+
+  procs.forEach((p, i) => {
+    const col = PCOLORS[i % PCOLORS.length];
+    const bg = i % 2 === 0 ? 'var(--panel)' : 'var(--surface)';
+    const memBar = Math.min(100, (p._mem_mb / 512) * 100);
+    html += `<div style="display:grid;grid-template-columns:50px 110px 60px 55px 50px 45px 40px;gap:0;padding:5px 8px;background:${bg};align-items:center;border-top:0.5px solid var(--border)">
+      <span style="font-family:var(--mono);font-size:10px;color:var(--muted)">${p.pid}</span>
+      <span style="font-family:var(--mono);font-size:11px;font-weight:700;color:${col}">${p.name}</span>
+      <span style="font-family:var(--mono);font-size:10px">
+        <span style="color:${col}">${p._mem_mb}MB</span>
+        <div style="height:3px;background:var(--border);border-radius:1px;margin-top:2px">
+          <div style="height:100%;width:${memBar}%;background:${col};border-radius:1px"></div>
+        </div>
+      </span>
+      <span style="font-family:var(--mono);font-size:10px;color:var(--text)">${p._cpu_pct}%</span>
+      <span style="font-family:var(--mono);font-size:10px;color:var(--accent)">${p.burst}t</span>
+      <span style="font-family:var(--mono);font-size:10px;color:var(--yellow)">${p.priority}</span>
+      <span style="font-family:var(--mono);font-size:10px;color:var(--purple)">${p.io_burst || '-'}</span>
+    </div>`;
+  });
+  html += '</div>';
+  el.innerHTML = html;
+}
+
+function loadRealIntoSim() {
+  if (!realProcsData.length) return;
+
+  // Reset sim first
+  clearInterval(timer); running = false;
+  cpuHist = []; waitHist = []; fragHist = [];
+
+  const q = +document.getElementById('sl-q').value;
+  const a = +document.getElementById('sl-a').value;
+  const algoMap = {0:'FCFS',1:'SJF',2:'Priority',3:'RR',4:'MLFQ'};
+  const mm = new BuddyMemoryManager(1024);
+  sim = new DynamicScheduler(mm, {quantum:q, aging:a, algo:algoMap[selectedAlgo]});
+
+  // Remap PIDs to 1-N so they work nicely in simulator
+  realProcsData.forEach((p, i) => {
+    sim.addProcess(new Process(i+1, p.arrival, p.burst, p.memory, p.priority, p.io_burst || 0));
+  });
+
+  nextPid = realProcsData.length + 1;
+
+  // Show labels for real processes (override default PID display)
+  sim._realNames = {};
+  realProcsData.forEach((p, i) => { sim._realNames[i+1] = p.name; });
+
+  // Reset UI
+  document.getElementById('btn-run').disabled = false;
+  document.getElementById('btn-step').disabled = false;
+  document.getElementById('btn-pause').disabled = true;
+  document.getElementById('log-scroll').innerHTML =
+    '<div class="empty-msg"><span>💻</span>Real computer processes loaded! Press RUN to simulate them.</div>';
+
+  // Show a toast
+  setStatus('IDLE', '');
+  document.getElementById('m-running').textContent = 'READY';
+  document.getElementById('m-running').style.color = 'var(--green)';
+
+  renderAll();
+
+  // Update compare panel
+  document.getElementById('compare-panel').innerHTML =
+    `<span style="color:var(--green)">✓ ${realProcsData.length} real processes loaded into simulator.</span><br>` +
+    `<span style="color:var(--muted)">Now press ▶ RUN to simulate — then come back here to see the comparison.</span>`;
+
+  // Switch to main tab
+  document.querySelector('[data-tab="gantt"]').click();
+  alert(`✓ ${realProcsData.length} real processes from your computer loaded!
+
+Press ▶ RUN to start simulating them.`);
+}
+
+/* ── LIVE SYSTEM STATS ── */
+async function fetchSystemStats() {
+  try {
+    const res = await fetch('/system-stats', {signal: AbortSignal.timeout(3000)});
+    if (!res.ok) return;
+    const d = await res.json();
+    if (d.error) return;
+
+    // Update metrics bar
+    document.getElementById('real-cpu-metric').style.display = 'flex';
+    const rcpu = document.getElementById('m-real-cpu');
+    rcpu.textContent = d.cpu_percent + '%';
+    rcpu.style.color = d.cpu_percent > 80 ? 'var(--red)' : d.cpu_percent > 50 ? 'var(--yellow)' : 'var(--green)';
+
+    // Update stats panel
+    document.getElementById('ss-cpu').textContent = d.cpu_percent + '%';
+    document.getElementById('ss-cpu').style.color = d.cpu_percent > 80 ? 'var(--red)' : 'var(--green)';
+    document.getElementById('ss-ram').textContent = d.memory_percent + '%';
+    document.getElementById('ss-ram').style.color = d.memory_percent > 80 ? 'var(--red)' : 'var(--purple)';
+    document.getElementById('ss-procs').textContent = d.process_count;
+
+    // Top procs table
+    const topEl = document.getElementById('ss-top-procs');
+    if (d.top_cpu && d.top_cpu.length) {
+      let html = `<div style="border:1px solid var(--border);border-radius:4px;overflow:hidden">`;
+      d.top_cpu.forEach((p, i) => {
+        const col = PCOLORS[i % PCOLORS.length];
+        const cpuW = Math.min(100, p.cpu * 2);
+        html += `<div style="display:grid;grid-template-columns:60px 130px 1fr 60px;gap:6px;padding:5px 10px;background:${i%2===0?'var(--panel)':'var(--surface)'};align-items:center;border-top:${i>0?'0.5px solid var(--border)':'none'}">
+          <span style="font-family:var(--mono);font-size:9px;color:var(--muted)">${p.pid}</span>
+          <span style="font-family:var(--mono);font-size:11px;color:${col};font-weight:700">${p.name}</span>
+          <div style="height:4px;background:var(--border);border-radius:2px">
+            <div style="height:100%;width:${cpuW}%;background:${col};border-radius:2px;transition:width .5s"></div>
+          </div>
+          <span style="font-family:var(--mono);font-size:10px;color:var(--text);text-align:right">${p.cpu}%</span>
+        </div>`;
+      });
+      html += '</div>';
+      topEl.innerHTML = html;
+    }
+  } catch(e) {
+    // Server not running — hide real CPU metric
+    document.getElementById('real-cpu-metric').style.display = 'none';
+  }
+}
+
+/* Update comparison panel after simulation completes */
+function updateComparePanel() {
+  if (!realProcsData.length || !sim || !sim.allDone()) return;
+  const avgWait = sim.done.length
+    ? (sim.done.reduce((s,p) => s+p.wait, 0) / sim.done.length).toFixed(1)
+    : '—';
+  const avgTAT = sim.done.length
+    ? (sim.done.reduce((s,p) => s+(p.tat||0), 0) / sim.done.length).toFixed(1)
+    : '—';
+  document.getElementById('compare-panel').innerHTML = `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+      <div style="background:var(--surface);border-radius:4px;padding:10px;text-align:center">
+        <div style="font-family:var(--mono);font-size:18px;color:var(--accent)">${sim.clock}</div>
+        <div style="font-family:var(--head);font-size:7px;letter-spacing:1px;color:var(--muted)">SIM TICKS</div>
+      </div>
+      <div style="background:var(--surface);border-radius:4px;padding:10px;text-align:center">
+        <div style="font-family:var(--mono);font-size:18px;color:var(--green)">${(sim.cpuUtil*100).toFixed(0)}%</div>
+        <div style="font-family:var(--head);font-size:7px;letter-spacing:1px;color:var(--muted)">SIM CPU UTIL</div>
+      </div>
+      <div style="background:var(--surface);border-radius:4px;padding:10px;text-align:center">
+        <div style="font-family:var(--mono);font-size:18px;color:var(--yellow)">${avgWait}</div>
+        <div style="font-family:var(--head);font-size:7px;letter-spacing:1px;color:var(--muted)">AVG WAIT (ticks)</div>
+      </div>
+      <div style="background:var(--surface);border-radius:4px;padding:10px;text-align:center">
+        <div style="font-family:var(--mono);font-size:18px;color:var(--orange)">${avgTAT}</div>
+        <div style="font-family:var(--head);font-size:7px;letter-spacing:1px;color:var(--muted)">AVG TURNAROUND</div>
+      </div>
+    </div>
+    <div style="font-family:var(--mono);font-size:10px;color:var(--muted);line-height:1.8">
+      <span style="color:var(--green)">✓ Simulation complete!</span><br>
+      Algorithm used: <span style="color:var(--accent)">${sim.algo}</span><br>
+      Priority inversions: <span style="color:var(--red)">${sim.inversions}</span><br>
+      These are the scheduling metrics your OS would produce for<br>
+      the ${realProcsData.length} real processes imported from your computer.
+    </div>`;
+}
+
+/* Hook into existing sim completion */
+const _origStartSim = startSim;
+startSim = function() {
+  _origStartSim();
+  const _origTimer = timer;
+  const _check = setInterval(() => {
+    if (sim && sim.allDone()) {
+      updateComparePanel();
+      clearInterval(_check);
+    }
+  }, 500);
+};
+
+/* tab-realpc is handled by the generic .tab click handler above */
+
+/* Import button in sidebar */
+document.getElementById('btn-real')?.addEventListener('click', () => {
+  switchTab('realpc');
+  setTimeout(fetchRealProcesses, 300);
+});
+
+/* Start polling system stats every 3 seconds when on realpc tab */
+setInterval(() => {
+  const pane = document.getElementById('pane-realpc');
+  if (pane && pane.classList.contains('active')) fetchSystemStats();
+}, 3000);
+
+
+/* ═══════════════════════════════════════════════
+   COMPARE ALL ALGORITHMS
+═══════════════════════════════════════════════ */
+
+let compareData = null;  // last comparison result
+
+const ALGO_META = [
+  {name:"FCFS",     color:"#00d4ff", desc:"First Come First Served"},
+  {name:"SJF",      color:"#10d47d", desc:"Shortest Job First"},
+  {name:"Priority", color:"#f97316", desc:"Priority Scheduling"},
+  {name:"RR",       color:"#8b5cf6", desc:"Round Robin"},
+  {name:"MLFQ",     color:"#f43f5e", desc:"Multi-Level Feedback Queue"},
+];
+
+async function runCompareAll() {
+  // Build process list from current sim
+  const procs = sim ? sim.all.map(p => ({
+    pid: p.pid, arrival: p.arrival, burst: p.burst,
+    memory: p.mem, priority: p.priority, io_burst: p.ioBurst || 0
+  })) : DEFAULT_PROCS.map(([pid,arr,burst,mem,prio,io]) =>
+    ({pid,arrival:arr,burst,memory:mem,priority:prio,io_burst:io}));
+
+  const q = +document.getElementById('sl-q').value;
+  const a = +document.getElementById('sl-a').value;
+
+  switchTab('compare');
+
+  const content = document.getElementById('compare-content');
+  content.innerHTML = `
+    <div style="text-align:center;padding:60px;font-family:var(--mono);color:var(--muted)">
+      <div style="font-size:28px;margin-bottom:16px;animation:hexspin 1s linear infinite">⚙</div>
+      <div style="color:var(--accent);font-size:14px;margin-bottom:8px">Running all 5 algorithms...</div>
+      <div style="font-size:11px">FCFS → SJF → Priority → RR → MLFQ</div>
+    </div>`;
+  document.getElementById('btn-pdf').disabled = true;
+  document.getElementById('btn-pdf').style.opacity = '0.4';
+
+  try {
+    const res = await fetch('/compare-all', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({processes:procs, time_quantum:q, aging_interval:a, high_load_pct:80})
+    });
+    if (!res.ok) throw new Error(`Server error ${res.status}`);
+    compareData = await res.json();
+    if (compareData.error) throw new Error(compareData.error);
+    renderCompareResults(compareData);
+    document.getElementById('btn-pdf').disabled = false;
+    document.getElementById('btn-pdf').style.opacity = '1';
+  } catch(e) {
+    content.innerHTML = `
+      <div style="text-align:center;padding:40px;font-family:var(--mono);color:var(--red)">
+        <div style="font-size:24px;margin-bottom:12px">⚠</div>
+        <div>${e.message}</div>
+        <div style="margin-top:8px;color:var(--muted);font-size:10px">Make sure Python server is running: python simulator.py --serve</div>
+      </div>`;
+  }
+}
+
+function renderCompareResults(data) {
+  const algos = data.algorithms || [];
+  const ranked = [...algos].filter(a => !a.error).sort((a,b) => a.avg_wait - b.avg_wait);
+  const winner = ranked[0];
+  const COLORS = {"FCFS":"#00d4ff","SJF":"#10d47d","Priority":"#f97316","RR":"#8b5cf6","MLFQ":"#f43f5e"};
+
+  let html = '';
+
+  // ── Winner banner
+  if (winner) {
+    html += `<div style="background:rgba(16,212,125,.08);border:1px solid rgba(16,212,125,.3);border-radius:6px;padding:12px 16px;margin-bottom:16px;display:flex;align-items:center;gap:12px">
+      <div style="font-size:24px">🏆</div>
+      <div>
+        <div style="font-family:var(--head);font-size:11px;letter-spacing:2px;color:var(--green)">BEST ALGORITHM FOR THIS WORKLOAD</div>
+        <div style="font-family:var(--mono);font-size:16px;font-weight:700;color:#10d47d">${winner.algo} — Avg Wait: ${winner.avg_wait} ticks</div>
+        <div style="font-family:var(--mono);font-size:10px;color:var(--muted)">CPU Util: ${winner.cpu_util}%  |  Completed: ${winner.completed} processes  |  Total: ${winner.total_ticks} ticks</div>
+      </div>
+    </div>`;
+  }
+
+  // ── Summary metrics table
+  html += `<div style="margin-bottom:16px">
+    <div style="font-family:var(--head);font-size:9px;letter-spacing:2px;color:var(--muted);margin-bottom:8px">COMPARISON TABLE — ALL ALGORITHMS</div>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:11px">
+      <thead><tr style="background:var(--surface)">
+        ${["Rank","Algorithm","Avg Wait","Avg TAT","CPU Util","Ticks","Completed","Inversions","Backend"].map(h =>
+          `<th style="padding:8px;text-align:center;font-family:var(--head);font-size:7px;letter-spacing:1px;color:var(--muted);border-bottom:1px solid var(--border)">${h}</th>`
+        ).join('')}
+      </tr></thead>
+      <tbody>
+        ${algos.sort((a,b)=>(a.rank||99)-(b.rank||99)).map((a,i) => {
+          const col = COLORS[a.algo] || '#4a6080';
+          const isWinner = a.rank === 1;
+          const bg = isWinner ? 'rgba(16,212,125,.06)' : i%2===0 ? 'var(--panel)' : 'var(--surface)';
+          if (a.error) return `<tr style="background:rgba(244,63,94,.06)">
+            <td colspan="9" style="padding:8px;text-align:center;color:var(--red)">⚠ ${a.algo} ERROR: ${a.error}</td></tr>`;
+          return `<tr style="background:${bg}">
+            <td style="padding:7px 8px;text-align:center;font-weight:700;color:${isWinner?'var(--green)':'var(--muted)'}">${a.rank||'—'}</td>
+            <td style="padding:7px 8px;text-align:center;font-weight:700;color:${col}">${a.algo}</td>
+            <td style="padding:7px 8px;text-align:center;color:${isWinner?'var(--green)':'var(--text)'};font-weight:${isWinner?700:400}">${a.avg_wait}t</td>
+            <td style="padding:7px 8px;text-align:center">${a.avg_tat}t</td>
+            <td style="padding:7px 8px;text-align:center;color:${a.cpu_util>80?'var(--green)':a.cpu_util>50?'var(--yellow)':'var(--red)'}">${a.cpu_util}%</td>
+            <td style="padding:7px 8px;text-align:center">${a.total_ticks}</td>
+            <td style="padding:7px 8px;text-align:center;color:var(--green)">${a.completed}</td>
+            <td style="padding:7px 8px;text-align:center;color:${a.inversions>0?'var(--red)':'var(--muted)'}">${a.inversions}</td>
+            <td style="padding:7px 8px;text-align:center;font-size:10px;color:var(--muted)">${a.backend||'?'}</td>
+          </tr>`;
+        }).join('')}
+      </tbody>
+    </table></div></div>`;
+
+  // ── Bar charts
+  function barChart(title, key, unit, bestLow=true) {
+    const vals = algos.filter(a=>!a.error).map(a=>({name:a.algo,val:a[key],col:COLORS[a.algo]}));
+    if (!vals.length) return '';
+    const maxV = Math.max(...vals.map(v=>v.val)) || 1;
+    const best = bestLow ? Math.min(...vals.map(v=>v.val)) : Math.max(...vals.map(v=>v.val));
+    const sorted = [...vals].sort((a,b) => bestLow ? a.val-b.val : b.val-a.val);
+    return `<div style="margin-bottom:12px">
+      <div style="font-family:var(--head);font-size:8px;letter-spacing:1.5px;color:var(--muted);margin-bottom:6px">${title}</div>
+      <div style="background:var(--panel);border:1px solid var(--border);border-radius:4px;overflow:hidden">
+        ${sorted.map(v => {
+          const pct = (v.val/maxV*100).toFixed(1);
+          const isBest = v.val === best;
+          return `<div style="display:flex;align-items:center;gap:8px;padding:5px 10px;border-bottom:0.5px solid var(--border)">
+            <div style="width:70px;font-family:var(--mono);font-size:10px;font-weight:700;color:${v.col}">${v.name}</div>
+            <div style="flex:1;background:var(--surface);border-radius:2px;height:10px;position:relative">
+              <div style="height:100%;width:${bestLow?pct:pct}%;background:${v.col};border-radius:2px;transition:width .6s;opacity:${isBest?1:0.55}"></div>
+            </div>
+            <div style="width:80px;font-family:var(--mono);font-size:10px;color:${isBest?'var(--green)':'var(--text)'};font-weight:${isBest?700:400}">${v.val}${unit}${isBest?' ◀':''}</div>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+  }
+
+  html += `<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
+    <div>${barChart('AVG WAITING TIME (lower=better)','avg_wait','t',true)}</div>
+    <div>${barChart('AVG TURNAROUND TIME (lower=better)','avg_tat','t',true)}</div>
+    <div>${barChart('CPU UTILISATION % (higher=better)','cpu_util','%',false)}</div>
+    <div>${barChart('TOTAL SIMULATION TICKS (lower=better)','total_ticks',' tk',true)}</div>
+  </div>`;
+
+  // ── Per-algorithm process detail
+  html += `<div style="font-family:var(--head);font-size:9px;letter-spacing:2px;color:var(--muted);margin-bottom:8px">PER-ALGORITHM PROCESS BREAKDOWN</div>`;
+  algos.filter(a=>!a.error).forEach(a => {
+    const col = COLORS[a.algo] || '#4a6080';
+    html += `<details style="margin-bottom:8px;background:var(--panel);border:1px solid ${col}44;border-radius:6px;overflow:hidden">
+      <summary style="padding:10px 14px;cursor:pointer;font-family:var(--head);font-size:10px;letter-spacing:1px;color:${col};list-style:none;display:flex;align-items:center;gap:8px">
+        <span>${a.algo}</span>
+        <span style="color:var(--muted);font-size:9px">Avg Wait: ${a.avg_wait}t | TAT: ${a.avg_tat}t | CPU: ${a.cpu_util}% | Rank #${a.rank}</span>
+        <span style="margin-left:auto;font-size:9px;color:var(--muted)">▼ Details</span>
+      </summary>
+      <div style="padding:0 14px 12px;overflow-x:auto">
+        <table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:10px;margin-top:8px">
+          <thead><tr style="background:var(--surface)">
+            ${["PID","Burst","Wait","TAT","Start","Finish","Preempts","State"].map(h=>
+              `<th style="padding:5px 6px;text-align:center;color:${col};font-family:var(--head);font-size:7px;letter-spacing:1px;border-bottom:1px solid var(--border)">${h}</th>`
+            ).join('')}
+          </tr></thead>
+          <tbody>
+            ${(a.processes||[]).map((p,i)=>`<tr style="background:${i%2===0?'var(--panel)':'var(--surface)'}">
+              <td style="padding:4px 6px;text-align:center;font-weight:700;color:${col}">P${p.pid}</td>
+              <td style="padding:4px 6px;text-align:center">${p.burst}</td>
+              <td style="padding:4px 6px;text-align:center;color:var(--yellow)">${p.wait}</td>
+              <td style="padding:4px 6px;text-align:center">${p.tat||'—'}</td>
+              <td style="padding:4px 6px;text-align:center;color:var(--muted)">${p.start>=0?p.start:'—'}</td>
+              <td style="padding:4px 6px;text-align:center;color:var(--muted)">${p.finish>=0?p.finish:'—'}</td>
+              <td style="padding:4px 6px;text-align:center;color:var(--red)">${p.preempts}</td>
+              <td style="padding:4px 6px;text-align:center;font-size:9px;color:${p.state==='COMPLETED'?'var(--green)':'var(--yellow)'}">${p.state}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </details>`;
+  });
+
+  document.getElementById('compare-content').innerHTML = html;
+}
+
+async function downloadPDF() {
+  if (!compareData) { alert('Run comparison first!'); return; }
+  const btn = document.getElementById('btn-pdf');
+  btn.textContent = '⏳ Generating PDF...';
+  btn.disabled = true;
+
+  try {
+    const res = await fetch('/generate-pdf', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(compareData)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({error: `HTTP ${res.status}`}));
+      throw new Error(err.error || `HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'os_scheduler_report.pdf';
+    document.body.appendChild(a); a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  } catch(e) {
+    alert('PDF Error: ' + e.message);
+  } finally {
+    btn.textContent = '⬇ Download PDF Report';
+    btn.disabled = false;
+  }
+}
+
+/* Wire Compare All button in sidebar */
+document.getElementById('btn-compare-all')?.addEventListener('click', runCompareAll);
+
+/* compare tab handled by unified tab handler below */
+
+/* algo-btn tooltip removed — was conflicting with reset handler */
+
+// Initialize: load default processes and show gantt tab
+try {
+  resetSim();   // loads 8 default processes, renders everything
+} catch(e) {
+  console.error('Init error:', e);
+}
+checkBackend();
+</script>
+</body>
+</html>
